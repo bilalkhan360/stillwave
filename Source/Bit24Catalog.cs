@@ -181,8 +181,10 @@ namespace Stillwave
             Log("interpreter " + (python ?? "none"));
             if (python == null)
                 throw new InvalidOperationException(
-                    "24bit needs Python 3.13 with the patchright package (pip install patchright). " +
-                    "The bridging script is bundled; only the interpreter is missing.");
+                    "24bit could not start its browser bridge. Stillwave ships a bundled Python " +
+                    "runtime with patchright, so this usually means that runtime was blocked or " +
+                    "removed by an antivirus. Reinstalling Stillwave restores it. " +
+                    "Details are in " + Path.Combine(CacheDirectory, "log.txt") + ".");
 
             string script = Path.Combine(Path.GetTempPath(), "stillwave-bit24-" + Process.GetCurrentProcess().Id + ".py");
             File.WriteAllText(script, ReadBridgeResource());
@@ -200,7 +202,7 @@ namespace Stillwave
             // The parent block carries HTTPS_PROXY and https_proxy; ProcessStartInfo keeps them as
             // distinct, case-sensitive keys and throws while populating. The failure happens on the
             // very first read, so the block is emptied and rebuilt rather than patched.
-            BuildEnvironment(start);
+            MusicDlCatalog.ApplyEnvironment(start);
             Process child = Process.Start(start);
             Log("bridge up, pid " + child.Id);
             PumpErrors(child);
@@ -228,27 +230,6 @@ namespace Stillwave
                 }
                 catch (Exception) { }
             });
-        }
-
-        /// <summary>
-        /// Copies the parent environment into the child block, dropping the lowercase proxy
-        /// aliases. ProcessStartInfo compares these keys case-sensitively, and this shell
-        /// sets both spellings, so the twins have to be collapsed first.
-        /// </summary>
-        private static void BuildEnvironment(ProcessStartInfo start)
-        {
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
-            {
-                string name = Convert.ToString(entry.Key);
-                if (name == "__COMPAT_LAYER")
-                    continue;
-                if (!seen.Add(name))
-                    continue;
-                start.EnvironmentVariables[name] = Convert.ToString(entry.Value);
-            }
-            start.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
-            start.EnvironmentVariables["PYTHONUTF8"] = "1";
         }
 
         private static string ReadBridgeResource()

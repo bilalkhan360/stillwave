@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -69,6 +70,7 @@ namespace Stillwave
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
+            ApplyEnvironment(start);
 
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
             using (var process = Process.Start(start))
@@ -213,6 +215,7 @@ namespace Stillwave
                     CreateNoWindow = true,
                     WorkingDirectory = Path.GetDirectoryName(python)
                 };
+                ApplyEnvironment(start);
                 using (var probe = Process.Start(start))
                 {
                     if (!probe.WaitForExit(8000))
@@ -231,8 +234,36 @@ namespace Stillwave
                 }
                 return true;
             }
-            catch (InvalidOperationException) { return false; }
-            catch (Win32Exception) { return false; }
+            catch (Exception error)
+            {
+                // A launch can fail for reasons that have nothing to do with the package being
+                // missing, and a silent false here is what makes the interpreter look absent.
+                // Log the real cause instead of only reporting a bare exit code.
+                Bit24Catalog.Log("probe " + python + " -> threw " + error.GetType().Name + ": " + error.Message);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Copies the current environment onto a child process, skipping names that collide once
+        /// the dictionary stops being case-sensitive. The parent shell regularly exports both
+        /// HTTPS_PROXY and https_proxy, and ProcessStartInfo then throws before the child starts.
+        /// The block is rebuilt rather than patched, because the throw happens while populating.
+        /// </summary>
+        internal static void ApplyEnvironment(ProcessStartInfo start)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
+            {
+                string name = Convert.ToString(entry.Key);
+                if (name == "__COMPAT_LAYER")
+                    continue;
+                if (!seen.Add(name))
+                    continue;
+                start.EnvironmentVariables[name] = Convert.ToString(entry.Value);
+            }
+            start.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            start.EnvironmentVariables["PYTHONUTF8"] = "1";
         }
 
         private static string ReadResource(string name)
