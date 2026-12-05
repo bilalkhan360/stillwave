@@ -1,0 +1,36 @@
+# --- Downloaded music (user data, never source) ---
+/Source/music/
+/music/
+
+# --- Build output ---
+/Stillwave.exe
+/Source/Stillwave.exe
+/Source/bin/
+/Source/obj/
+/dist/
+/installer/*.exe
+!/installer/Stillwave.iss
+
+# --- Bundled runtime: shipped in the installer / release asset, not in git ---
+/Runtime/
+
+# --- Vendored SDK: restore with install-deps.ps1 ---
+/webview2-sdk/
+
+# --- Local debugging and profiling scratch space ---
+/scratch/
+
+# --- Local agent notes and scratch screenshots ---
+/.workbuddy-ai/
+/s*.png
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyo
+
+# --- Logs and temp ---
+*.log
+*.tmp
+Thumbs.db
+desktop.ini
