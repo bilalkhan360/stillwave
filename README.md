@@ -31,11 +31,15 @@ The source picker lives in **Settings**, and **24bit** is the default.
 
 ## Install
 
-Download `Stillwave-Setup-1.9.0.exe` from the [releases page](https://github.com/bilalkhan360/stillwave/releases)
+Download `Stillwave-Setup-1.9.1.exe` from the [releases page](https://github.com/bilalkhan360/stillwave/releases)
 and run it.
 
-The installer bundles a Python 3.12 runtime with MusicDL and PyAV, so nothing else is needed.
-Choose a per-user or per-machine install — the per-user option does not require administrator rights.
+The installer bundles a Python 3.12 runtime with MusicDL, PyAV and patchright, so nothing else
+is needed. Choose a per-user or per-machine install — the per-user option does not require
+administrator rights.
+
+**24bit needs Google Chrome installed.** The other sources do not. Chrome may be any browser's
+default; Stillwave only looks for `chrome.exe` itself.
 
 ## Building from source
 

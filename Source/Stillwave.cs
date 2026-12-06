@@ -20,7 +20,7 @@ using Windows.Media.Playback;
 [assembly: AssemblyTitle("Stillwave")]
 [assembly: AssemblyProduct("Stillwave Music Player")]
 [assembly: AssemblyDescription("Windows music player with MusicBrainz, YouTube, and public audio sources")]
-[assembly: AssemblyVersion("1.9.0.0")]
+[assembly: AssemblyVersion("1.9.1.0")]
 
 namespace Stillwave
 {
@@ -1150,7 +1150,11 @@ namespace Stillwave
 
         private static void ShowStatus(TextBlock status, string action, Exception error)
         {
-            status.Text = action + (error is OperationCanceledException ? ". The request timed out." :
+            // The bridge subtype has to be tested first: it descends from HttpRequestException,
+            // and its messages are the specific ones worth showing ("Chrome was not found",
+            // "Cloudflare's check did not finish") rather than the generic network advice.
+            status.Text = action + (error is BridgeException ? ". " + error.Message :
+                error is OperationCanceledException ? ". The request timed out." :
                 error is HttpRequestException ? ". Check your connection and try again." : ". " + error.Message);
             status.ToolTip = error.GetBaseException().Message;
         }

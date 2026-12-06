@@ -18,6 +18,17 @@ using Microsoft.Web.WebView2.Wpf;
 namespace Stillwave
 {
     /// <summary>
+    /// A failure in the 24bit browser bridge rather than in an HTTP call.
+    /// It derives from <see cref="HttpRequestException"/> so the existing recovery paths that
+    /// treat that type as "expected, not a crash" keep working, but it is a distinct type so
+    /// the status line can show what actually went wrong instead of blaming the network.
+    /// </summary>
+    internal sealed class BridgeException : HttpRequestException
+    {
+        internal BridgeException(string message) : base(message) { }
+    }
+
+    /// <summary>
     /// 24bit.net sits behind a Cloudflare Turnstile check, and each track page carries a
     /// lossless delivery URL that is a plain bearer token on NetEase's CDN for roughly
     /// twenty-five minutes.
@@ -263,7 +274,7 @@ namespace Stillwave
 
             Log("-> " + command + " (" + json.Length + " bytes)");
             try { await child.StandardInput.WriteLineAsync(json).ConfigureAwait(false); }
-            catch (IOException) { throw new HttpRequestException("The 24bit browser bridge closed."); }
+            catch (IOException) { throw new BridgeException("The 24bit browser bridge closed."); }
             await child.StandardInput.FlushAsync().ConfigureAwait(false);
 
             string line = await ReadLineAsync(child, cancellation).ConfigureAwait(false);
@@ -274,9 +285,28 @@ namespace Stillwave
             {
                 object message2;
                 response.TryGetValue("error", out message2);
-                throw new HttpRequestException(Convert.ToString(message2) ?? "The 24bit browser bridge failed.");
+                throw new BridgeException(UnwrapBridgeError(Convert.ToString(message2)));
             }
             return response;
+        }
+
+        /// <summary>
+        /// The bridge reports a failure as "TypeName: message". The type is useful in the log
+        /// and noise in the status line, so only the message is carried into the exception.
+        /// </summary>
+        private static string UnwrapBridgeError(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return "The 24bit browser bridge failed.";
+            raw = raw.Trim();
+            int colon = raw.IndexOf(": ", StringComparison.Ordinal);
+            if (colon > 0)
+            {
+                string head = raw.Substring(0, colon);
+                if (head.Length <= 40 && head.EndsWith("Error", StringComparison.Ordinal))
+                    return raw.Substring(colon + 2).Trim();
+            }
+            return raw;
         }
 
         /// <summary>
@@ -296,13 +326,13 @@ namespace Stillwave
                 // and the two would answer each other's questions. Retiring the child is the only
                 // way to keep the pipe honest; the next call starts a fresh one.
                 Retire(child);
-                throw new HttpRequestException("24bit did not answer in time.");
+                throw new BridgeException("24bit did not answer in time.");
             }
             string line = await read.ConfigureAwait(false);
             if (line == null)
             {
                 Log("bridge ended: " + DrainError(child));
-                throw new HttpRequestException("The 24bit browser bridge stopped.");
+                throw new BridgeException("The 24bit browser bridge stopped.");
             }
             return line;
         }
@@ -455,11 +485,22 @@ namespace Stillwave
             var match = new SearchMatch(query);
             var seen = new HashSet<string>();
             var songs = new List<KeyValuePair<int, Recording>>();
+            BridgeException trouble = null;
 
             foreach (string endpoint in new[] { "searchOnlineMusicOne", "searchOnlineMusicTwo" })
             {
                 string raw;
                 try { raw = await PostAsync("/player/" + endpoint, new { keyword = query, page = 1 }, cancellation); }
+                catch (BridgeException error)
+                {
+                    // The bridge owns the whole browser, so a second endpoint would fail the same
+                    // way. Remember it, and let it surface below only if nothing was collected —
+                    // swallowing it turned "the bridge is broken" into "no matches found".
+                    Log("search " + endpoint + " failed: " + error.Message);
+                    if (trouble == null)
+                        trouble = error;
+                    continue;
+                }
                 catch (HttpRequestException error) { Log("search " + endpoint + " failed: " + error.Message); continue; }
 
                 foreach (var row in Objects(Read(ParseOrEmpty(raw), "result")))                {
@@ -484,6 +525,9 @@ namespace Stillwave
                     }));
                 }
             }
+
+            if (songs.Count == 0 && trouble != null)
+                throw trouble;
 
             var ordered = songs.OrderByDescending(row => row.Key).Select(row => row.Value).ToList();
             Log("search '" + query + "' -> " + ordered.Count + " kept of " + seen.Count + " rows");

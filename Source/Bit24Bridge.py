@@ -37,9 +37,37 @@ CHROME_CANDIDATES = [
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
 ]
-PROFILE = r"C:\Users\bilal\AppData\Local\Stillwave\chrome-profile"
+
+
+def _local_appdata():
+    """The profile has to sit under whoever is actually running the app.
+
+    This used to be a literal C:\\Users\\bilal\\... path, so the bridge only worked on the
+    author's machine. Everywhere else Chrome was handed a directory it could not create and
+    start() stalled until the caller gave up, which surfaced as a generic network error.
+    """
+    base = os.environ.get("LOCALAPPDATA")
+    if not base:
+        base = os.path.join(os.path.expanduser("~"), "AppData", "Local")
+    return base
+
+
+PROFILE = os.path.join(_local_appdata(), "Stillwave", "chrome-profile")
 
 VIEW_W, VIEW_H = 1000, 700
+
+
+def note(message):
+    """One line of lifecycle detail on stderr.
+
+    The app pumps this stream into its own log, so a bridge that cannot start explains
+    itself instead of just going quiet. Keep it to a line per event: this runs per launch.
+    """
+    try:
+        sys.stderr.write("[bridge] " + message + "\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
 
 
 def out(payload):
@@ -73,10 +101,17 @@ class Driver:
 
         exe = find_chrome()
         if exe is None:
+            note("chrome not found; looked in " + " | ".join(CHROME_CANDIDATES))
             raise RuntimeError("Google Chrome was not found. Install Chrome and try again.")
+        note("chrome " + exe)
 
-        import os
-        os.makedirs(PROFILE, exist_ok=True)
+        try:
+            os.makedirs(PROFILE, exist_ok=True)
+        except OSError as error:
+            note("profile unusable: " + PROFILE + " (" + str(error)[:120] + ")")
+            raise RuntimeError("Stillwave could not create its Chrome profile at "
+                               + PROFILE + " (" + str(error)[:120] + ")")
+        note("profile " + PROFILE)
 
         self.play = await async_playwright().start()
         # The window is parked far off-screen. Headless would be nicer, but Cloudflare never
@@ -103,6 +138,7 @@ class Driver:
             # A leftover Chrome from a crashed session still owns the profile. Try once more,
             # then fall back to a throwaway profile: a second challenge is cheaper than a
             # session that cannot start at all.
+            note("launch failed: " + type(first).__name__ + " " + str(first)[:140])
             await asyncio.sleep(1.5)
             try:
                 self.ctx = await self.play.chromium.launch_persistent_context(
@@ -113,7 +149,9 @@ class Driver:
                     viewport={"width": VIEW_W, "height": VIEW_H},
                     args=args,
                 )
-            except Exception:
+            except Exception as second:
+                note("retry failed, using a throwaway profile: " + type(second).__name__
+                     + " " + str(second)[:140])
                 self.ctx = await self.play.chromium.launch_persistent_context(
                     user_data_dir=PROFILE + "-" + str(os.getpid()),
                     executable_path=exe,
@@ -122,6 +160,7 @@ class Driver:
                     viewport={"width": VIEW_W, "height": VIEW_H},
                     args=args,
                 )
+        note("chrome launched")
         pages = self.ctx.pages
         self.page = pages[0] if pages else await self.ctx.new_page()
         self.page.set_default_timeout(90000)
@@ -209,7 +248,13 @@ class Driver:
                     return
         await self.settle()
         if not await self.settled():
-            raise RuntimeError("Cloudflare's check did not finish: " + (await self.page.title())[:80])
+            title = ""
+            try:
+                title = (await self.page.title())[:80]
+            except Exception:
+                pass
+            note("cloudflare did not settle; page title " + repr(title))
+            raise RuntimeError("Cloudflare's check did not finish: " + title)
 
     async def settled(self):
         try:
@@ -356,7 +401,9 @@ async def main():
                 out({"ok": False, "error": "unknown command " + str(cmd)})
         except Exception as error:
             trace("cmd " + str(cmd) + " failed: " + type(error).__name__ + " " + str(error)[:150])
-            out({"ok": False, "error": type(error).__name__ + ": " + str(error)[:200]})
+            detail = type(error).__name__ + ": " + str(error)[:200]
+            note("cmd " + str(cmd) + " failed: " + detail[:200])
+            out({"ok": False, "error": detail})
 
     if driver.ctx:
         try:
