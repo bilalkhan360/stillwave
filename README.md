@@ -11,27 +11,35 @@ bundled Python runtime for audio decoding.
 
 | Source | What you get |
 | --- | --- |
-| **24bit.net** | True 24-bit/192 kHz FLAC masters, resolved from the album page without an account |
+| **GD Studio** | Seven services behind one API — NetEase, Migu, YouTube Music, Tidal, Spotify, Qobuz and Ximalaya — with charts and synced lyrics |
+| **24bit.net** | True 24-bit/192 kHz FLAC masters, resolved from the album page without an account. Also the automatic backup when GD Studio has no file |
 | **MusicBrainz** | The metadata backbone — artist, release, and recording graphs |
 | **Funkwhale** | Community-run open music libraries |
 | **Internet Archive** | Public-domain and netlabel releases, including lossless |
 | **YouTube** | Keyless playback, plus any MusicBrainz-linked video |
 
-The source picker lives in **Settings**, and **24bit** is the default.
+The source picker lives in **Settings**, alongside the GD Studio service, the quality
+(lossless / 320 / 128) and the Home chart. **GD Studio** is the default.
 
 ## Features
 
+- **One-click playback** — a song plays straight from the results list; the second pane only
+  opens for a result that really holds a track list
+- **Charts** — Home shows one of NetEase's four charts, playable immediately
+- **Real quality** — a lossless stream's bit depth and sample rate are read from its own
+  FLAC header, so the player says `FLAC · 24-bit · 88.2 kHz` and not what the label claimed
 - **Lossless playback** — FLAC, AIFF, and ALAC, decoded locally through PyAV
 - **Automatic caching** — played tracks are cached temporarily; the **Download** button saves
   a copy permanently to a `music` folder beside the executable
 - **Local playlist** — every permanent download appears as a virtual `Local` playlist
-- **Synchronised lyrics** — LRC parsing with a scrolling, click-to-seek lyric view
+- **Synchronised lyrics** — LRC parsing with translations folded onto the original line, a
+  scrolling click-to-seek view, and lrclib as the fallback
 - **Queue** — reorderable up next, with shuffle and repeat
 - **Library** — playlists, liked tracks, and recent history in `%LOCALAPPDATA%\Stillwave`
 
 ## Install
 
-Download `Stillwave-Setup-1.9.1.exe` from the [releases page](https://github.com/bilalkhan360/stillwave/releases)
+Download `Stillwave-Setup-1.10.0.exe` from the [releases page](https://github.com/bilalkhan360/stillwave/releases)
 and run it.
 
 The installer bundles a Python 3.12 runtime with MusicDL, PyAV and patchright, so nothing else

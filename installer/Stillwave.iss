@@ -10,7 +10,7 @@
 ; The compiled installer is written to ..\dist\Stillwave-Setup-<version>.exe
 
 #define AppName "Stillwave"
-#define AppVersion "1.9.1"
+#define AppVersion "1.10.0"
 #define AppPublisher "bilalkhan360"
 #define AppURL "https://github.com/bilalkhan360/stillwave"
 #define AppExeName "Stillwave.exe"

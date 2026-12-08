@@ -267,7 +267,7 @@ namespace Stillwave
         }
     }
 
-    internal enum CatalogSource { InternetArchive, Funkwhale, MusicDL, Bit24, All, MusicBrainz, YouTube }
+    internal enum CatalogSource { InternetArchive, Funkwhale, MusicDL, Bit24, All, MusicBrainz, YouTube, GdStudio }
     internal enum CatalogKind { Source, Artist, Album, Song }
 
     internal sealed class SearchMatch
@@ -313,7 +313,7 @@ namespace Stillwave
         internal bool HasNext { get; set; }
     }
 
-    public sealed class Recording
+    public sealed class Recording : INotifyPropertyChanged
     {
         internal string Id { get; set; }
         internal Uri Details { get; set; }
@@ -325,7 +325,27 @@ namespace Stillwave
         internal List<Track> MatchedTracks { get; set; }
         public string Title { get; set; }
         public string Caption { get; set; }
-        public Uri Artwork { get; set; }
+
+        /// <summary>
+        /// Notifying, because GD Studio resolves cover art one call per row after the results
+        /// are already on screen; without this the thumbnails would only appear on a re-bind.
+        /// </summary>
+        private Uri artwork;
+        public Uri Artwork
+        {
+            get { return artwork; }
+            set
+            {
+                if (artwork == value)
+                    return;
+                artwork = value;
+                var handler = PropertyChanged;
+                if (handler != null)
+                    handler(this, new PropertyChangedEventArgs("Artwork"));
+            }
+        }
+
+        public event PropertyChangedEventHandler PropertyChanged;
     }
 
     public sealed class Track : INotifyPropertyChanged
@@ -340,6 +360,10 @@ namespace Stillwave
         internal string LocalPath { get; set; }
         public string Artist { get; set; }
         internal string VideoId { get; set; }
+        /// <summary>Which GD Studio service this row came from, e.g. "netease" or "tidal".</summary>
+        internal string GdSource { get; set; }
+        internal string GdPicId { get; set; }
+        internal string GdLyricId { get; set; }
         internal SavedTrack SavedFrom { get; set; }
         internal bool NeedsLookup { get; set; }
         internal Uri Stream { get; set; }
@@ -349,7 +373,7 @@ namespace Stillwave
         public string Format { get; set; }
         public string Length { get; set; }
         internal bool IsPlayable { get { return LocalPath != null || Stream != null || VideoId != null || NeedsLookup || Recording.Source == CatalogSource.MusicBrainz ||
-            Recording.Source == CatalogSource.Bit24; } }
+            Recording.Source == CatalogSource.Bit24 || Recording.Source == CatalogSource.GdStudio; } }
         internal string VerifiedFormat { get; set; }
         internal string PlaybackFormat { get { return VerifiedFormat ?? (Codec == LosslessFormat.Alac ? "ALAC" : Format); } }
 

@@ -711,6 +711,39 @@ namespace Stillwave
         }
 
         /// <summary>
+        /// Resolves a delivery URL for whatever 24bit calls this song. Used as the backup when
+        /// the primary source has no file: the row the listener picked stays the same, only the
+        /// audio behind it comes from here, so nothing in the queue has to be rewritten.
+        /// </summary>
+        internal async Task<Uri> ResolveForQueryAsync(string title, string artist, CancellationToken cancellation)
+        {
+            var page = await SearchAsync((title + " " + artist).Trim(), cancellation).ConfigureAwait(false);
+            foreach (var recording in page.Recordings.Take(3))
+            {
+                var candidate = recording.MatchedTracks == null || recording.MatchedTracks.Count == 0
+                    ? null : recording.MatchedTracks[0];
+                if (candidate == null)
+                    continue;
+                try
+                {
+                    var uri = await ResolveAsync(candidate, cancellation).ConfigureAwait(false);
+                    if (uri != null)
+                        return uri;
+                }
+                catch (QuotaException)
+                {
+                    throw;
+                }
+                catch (Exception error)
+                {
+                    if (!(error is HttpRequestException || error is FormatException))
+                        throw;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
         /// Asks 24bit for a delivery URL and nothing else. Kept separate from ResolveAsync so a
         /// permanent download can never be handed a local file:// path it would then try to
         /// fetch over HTTP.

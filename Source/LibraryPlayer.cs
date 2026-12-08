@@ -22,6 +22,9 @@ namespace Stillwave
         private Playlist activePlaylist;
         private List<Recording> chart;
         private DateTime chartLoaded;
+        /// <summary>Which chart the cache above holds, so changing it reloads instead of reusing.</summary>
+        private string chartId = GdStudioCatalog.Charts[0][0];
+        private string homeChart = GdStudioCatalog.Charts[0][0];
         private bool onHome;
         private bool changingPlaylist;
         private string currentVideo;
@@ -257,7 +260,13 @@ namespace Stillwave
 
         private void UpdatePageLayout(bool playlist)
         {
-            Find<FrameworkElement>("ResultPanel").Visibility = playlist ? Visibility.Collapsed : Visibility.Visible;
+            var results = Find<FrameworkElement>("ResultPanel");
+            results.Visibility = playlist ? Visibility.Collapsed : Visibility.Visible;
+            // Reset the span as well: a search view stretches the results list over the whole
+            // width, and without this the next playlist view would keep that span and overlap
+            // the detail pane.
+            Grid.SetColumn(results, 0);
+            Grid.SetColumnSpan(results, 1);
             var detail = Find<FrameworkElement>("TrackPanel");
             Grid.SetColumn(detail, playlist ? 0 : 2);
             Grid.SetColumnSpan(detail, playlist ? 3 : 1);
@@ -283,9 +292,10 @@ namespace Stillwave
             Find<TextBlock>("ResultHeading").Text = "Trending";
             Find<FrameworkElement>("ResultFilters").Visibility = Visibility.Collapsed;
             pageControls.Visibility = Visibility.Collapsed;
+            ShowTrackPanel(false);
             Cancel(ref searchRequest);
 
-            if (chart != null && DateTime.UtcNow - chartLoaded < TimeSpan.FromMinutes(30))
+            if (chart != null && chartId == homeChart && DateTime.UtcNow - chartLoaded < TimeSpan.FromMinutes(30))
             {
                 PresentChart();
                 return;
@@ -295,20 +305,55 @@ namespace Stillwave
             searchRequest = request;
             recordings.ItemsSource = null;
             searchStatus.ToolTip = null;
-            searchStatus.Text = "Loading ListenBrainz chart…";
+            searchStatus.Text = "Loading " + ChartLabel(homeChart) + "…";
             try
             {
-                var result = await musicBrainz.TrendingAsync(request.Token);
-                if (searchRequest != request)
-                    return;
+                // GD Studio charts are playable straight away; ListenBrainz only names
+                // recordings that then need a video lookup, so it is the fallback.
+                List<Recording> result = null;
+                Exception failure = null;
+                try
+                {
+                    result = await gdStudio.ChartAsync(homeChart, request.Token);
+                    if (searchRequest != request)
+                        return;
+                    if (result.Count > 0)
+                        chartId = homeChart;
+                    else
+                        result = null;
+                }
+                catch (Exception error)
+                {
+                    if (searchRequest != request)
+                        return;
+                    failure = error;
+                }
+
+                if (result == null)
+                {
+                    searchStatus.Text = "Loading ListenBrainz chart…";
+                    try
+                    {
+                        result = await musicBrainz.TrendingAsync(request.Token);
+                        if (searchRequest != request)
+                            return;
+                    }
+                    catch (Exception error)
+                    {
+                        if (searchRequest != request)
+                            return;
+                        if (failure == null)
+                            failure = error;
+                        result = new List<Recording>();
+                    }
+                    chartId = null;
+                }
+
                 chart = result;
                 chartLoaded = DateTime.UtcNow;
                 PresentChart();
-            }
-            catch (Exception error)
-            {
-                if (searchRequest == request)
-                    ShowStatus(searchStatus, "Couldn't load the ListenBrainz chart", error);
+                if (chart.Count == 0 && failure != null)
+                    ShowStatus(searchStatus, "Couldn't load a chart", failure);
             }
             finally
             {
@@ -321,9 +366,19 @@ namespace Stillwave
         private void PresentChart()
         {
             recordings.ItemsSource = chart;
-            searchStatus.Text = chart.Count == 0 ? "The weekly chart is temporarily unavailable." : "Weekly top tracks · ListenBrainz";
+            string label = chartId == null ? null : ChartLabel(chartId);
+            searchStatus.Text = chart.Count == 0 ? "The chart is temporarily unavailable."
+                : label != null ? label + " · GD Studio" : "Weekly top tracks · ListenBrainz";
             searchStatus.ToolTip = null;
             recordings.SelectedIndex = chart.Count == 0 ? -1 : 0;
+        }
+
+        private static string ChartLabel(string id)
+        {
+            foreach (var entry in GdStudioCatalog.Charts)
+                if (entry[0] == id)
+                    return entry[1];
+            return "Top tracks";
         }
 
         private void BeginSearchView()
@@ -332,6 +387,7 @@ namespace Stillwave
             onHome = false;
             Find<TextBlock>("ResultHeading").Text = "Search results";
             Find<FrameworkElement>("ResultFilters").Visibility = selectedSource == CatalogSource.All ? Visibility.Visible : Visibility.Collapsed;
+            ShowTrackPanel(false);
         }
 
         private void FilterResults()
@@ -583,22 +639,18 @@ namespace Stillwave
         private async Task ShowSettingsAsync()
         {
             var dialog = Dialog("Settings");
+            string startingService = gdStudio.Upstream;
 
-            dialog.Body.Children.Add(new TextBlock
-            {
-                Text = "Search source", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6)
-            });
-            dialog.Body.Children.Add(new TextBlock
-            {
-                Text = "Where a search looks for music. 24bit is the lossless source this player is built around.",
-                TextWrapping = TextWrapping.Wrap, Foreground = MutedBrush(), Margin = new Thickness(0, 0, 0, 10)
-            });
+            dialog.Body.Children.Add(Heading("Search source", 0));
+            dialog.Body.Children.Add(MutedText(
+                "Where a search looks for music. GD Studio covers seven services in one call; 24bit stays as the lossless fallback."));
 
             // MusicDL is only offered when its package can really be imported. Without this the
             // option looked available and every search died inside the bridge with a traceback.
             bool musicDlReady = musicDl.IsAvailable;
             var choices = new List<KeyValuePair<CatalogSource, string>>
             {
+                new KeyValuePair<CatalogSource, string>(CatalogSource.GdStudio, "GD Studio"),
                 new KeyValuePair<CatalogSource, string>(CatalogSource.Bit24, "24bit"),
                 new KeyValuePair<CatalogSource, string>(CatalogSource.All, "All sources"),
                 new KeyValuePair<CatalogSource, string>(CatalogSource.MusicDL,
@@ -612,7 +664,7 @@ namespace Stillwave
             {
                 var option = new RadioButton
                 {
-                    Content = choice.Value, Margin = new Thickness(0, 0, 0, 6), MinHeight = 22,
+                    Content = choice.Value, GroupName = "Source", Margin = new Thickness(0, 0, 0, 6), MinHeight = 22,
                     IsChecked = choice.Key == selectedSource,
                     IsEnabled = choice.Key != CatalogSource.MusicDL || musicDlReady
                 };
@@ -621,17 +673,122 @@ namespace Stillwave
                 dialog.Body.Children.Add(option);
             }
 
+            dialog.Body.Children.Add(Heading("GD Studio service", 12));
+            dialog.Body.Children.Add(MutedText("Which of the seven services to search, and where a stream is resolved from."));
+            var pickedService = new Dictionary<string, RadioButton>();
+            for (int i = 0; i < GdStudioCatalog.UpstreamIds.Length; i++)
+            {
+                string id = GdStudioCatalog.UpstreamIds[i];
+                var option = new RadioButton
+                {
+                    Content = GdStudioCatalog.UpstreamLabels[i], GroupName = "Service",
+                    Margin = new Thickness(0, 0, 0, 6), MinHeight = 22,
+                    IsChecked = id == gdStudio.Upstream
+                };
+                AutomationProperties.SetName(option, GdStudioCatalog.UpstreamLabels[i]);
+                pickedService[id] = option;
+                dialog.Body.Children.Add(option);
+            }
+
+            dialog.Body.Children.Add(Heading("Quality", 12));
+            dialog.Body.Children.Add(MutedText(
+                "The bitrate to ask for. Lossless falls back to 320 and then 128 when a service has no master."));
+            var qualityChoices = new[]
+            {
+                new KeyValuePair<int, string>(999, "Lossless"),
+                new KeyValuePair<int, string>(320, "320 kbps"),
+                new KeyValuePair<int, string>(128, "128 kbps")
+            };
+            var pickedQuality = new Dictionary<int, RadioButton>();
+            foreach (var choice in qualityChoices)
+            {
+                var option = new RadioButton
+                {
+                    Content = choice.Value, GroupName = "Quality", Margin = new Thickness(0, 0, 0, 6), MinHeight = 22,
+                    IsChecked = choice.Key == gdStudio.Quality
+                };
+                AutomationProperties.SetName(option, choice.Value);
+                pickedQuality[choice.Key] = option;
+                dialog.Body.Children.Add(option);
+            }
+
+            dialog.Body.Children.Add(Heading("Home chart", 12));
+            dialog.Body.Children.Add(MutedText("Which chart the Home button shows."));
+            var pickedChart = new Dictionary<string, RadioButton>();
+            foreach (var entry in GdStudioCatalog.Charts)
+            {
+                var option = new RadioButton
+                {
+                    Content = entry[1], GroupName = "Chart", Margin = new Thickness(0, 0, 0, 6), MinHeight = 22,
+                    IsChecked = entry[0] == homeChart
+                };
+                AutomationProperties.SetName(option, entry[1]);
+                pickedChart[entry[0]] = option;
+                dialog.Body.Children.Add(option);
+            }
+
             if (dialog.Confirm("Save") != true)
                 return;
-
             CatalogSource wanted = selectedSource;
             foreach (var pair in picked)
                 if (pair.Value.IsChecked == true)
                     wanted = pair.Key;
 
+            foreach (var pair in pickedService)
+                if (pair.Value.IsChecked == true)
+                    gdStudio.Upstream = pair.Key;
+
+            foreach (var pair in pickedQuality)
+                if (pair.Value.IsChecked == true)
+                    gdStudio.Quality = pair.Key;
+
+            foreach (var pair in pickedChart)
+                if (pair.Value.IsChecked == true && pair.Key != homeChart)
+                {
+                    homeChart = pair.Key;
+                    // The cached list belongs to the old chart, so drop it.
+                    chartLoaded = default(DateTime);
+                }
+
             // Applied after the dialog closes: switching source re-runs the current search, which
-            // touches the lists behind the modal window.
-            await SelectSourceAsync(wanted);
+            // touches the lists behind the modal window. A service change has to re-run it even
+            // when the source itself did not change, or the old rows would stay on screen.
+            bool serviceChanged = gdStudio.Upstream != startingService;
+            if (serviceChanged && wanted == selectedSource && !string.IsNullOrWhiteSpace(query.Text))
+                await SearchAsync(query.Text, 1);
+            else
+                await SelectSourceAsync(wanted);
+        }
+
+        /// <summary>
+        /// The tracks pane only earns its space when a result really has more than one track.
+        /// A song plays straight from the results list, so the pane collapses for it and the
+        /// list takes the whole width — no second step just to press Play.
+        /// </summary>
+        private void ShowTrackPanel(bool visible)
+        {
+            var panel = Window.FindName("TrackPanel") as FrameworkElement;
+            var results = Window.FindName("ResultPanel") as FrameworkElement;
+            if (panel != null)
+                panel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (results != null)
+                Grid.SetColumnSpan(results, visible ? 1 : 3);
+        }
+
+        private static TextBlock Heading(string text, double top)
+        {            return new TextBlock
+            {
+                Text = text, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, top, 0, 6)
+            };
+        }
+
+        private TextBlock MutedText(string text)
+        {
+            return new TextBlock
+            {
+                Text = text, TextWrapping = TextWrapping.Wrap, Foreground = MutedBrush(),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
         }
 
         /// <summary>The muted text colour the theme uses, for dialog text that is not a heading.</summary>
@@ -695,6 +852,36 @@ namespace Stillwave
             RefreshTrackState();
             UpdateQueueButtons();
             return PlayAsync(selected);
+        }
+
+        /// <summary>
+        /// Plays a single-track search result straight from the results list, so a song does not
+        /// need to be opened into the tracks pane first. The queue is every playable single
+        /// result on the page, which is what Next should walk through.
+        /// </summary>
+        private async Task PlayRecordingAsync(Recording recording)
+        {
+            if (recording == null || recording.MatchedTracks == null || recording.MatchedTracks.Count != 1)
+                return;
+            var track = recording.MatchedTracks[0];
+            if (!track.IsPlayable)
+                return;
+
+            recordings.SelectedItem = recording;
+            tracks.SelectedItem = track;
+
+            queue = recordings.Items.OfType<Recording>()
+                .Where(item => item.Kind == CatalogKind.Song && item.MatchedTracks != null && item.MatchedTracks.Count == 1)
+                .SelectMany(item => item.MatchedTracks).Where(item => item.IsPlayable).ToList();
+            queueIndex = queue.IndexOf(track);
+            if (queueIndex < 0)
+            {
+                queue = new List<Track> { track };
+                queueIndex = 0;
+            }
+            RefreshTrackState();
+            UpdateQueueButtons();
+            await PlayAsync(track);
         }
 
         /// <summary>

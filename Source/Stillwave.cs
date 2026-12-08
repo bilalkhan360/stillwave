@@ -20,7 +20,7 @@ using Windows.Media.Playback;
 [assembly: AssemblyTitle("Stillwave")]
 [assembly: AssemblyProduct("Stillwave Music Player")]
 [assembly: AssemblyDescription("Windows music player with MusicBrainz, YouTube, and public audio sources")]
-[assembly: AssemblyVersion("1.9.1.0")]
+[assembly: AssemblyVersion("1.10.0.0")]
 
 namespace Stillwave
 {
@@ -56,9 +56,12 @@ namespace Stillwave
         private readonly ArchiveCatalog archive = new ArchiveCatalog();
         private readonly FunkwhaleCatalog funkwhale = new FunkwhaleCatalog();
         private readonly MusicDlCatalog musicDl = new MusicDlCatalog();
+        private readonly GdStudioCatalog gdStudio = new GdStudioCatalog();
         private Bit24Catalog bit24;
-        // 24bit is the source the player is built around, so it is what a search starts on.
-        private CatalogSource selectedSource = CatalogSource.Bit24;
+        // GD Studio fronts seven services and answers in one call, so it is what a search starts
+        // on; 24bit stays available both as its own source and as the backup for a track GD
+        // Studio cannot serve.
+        private CatalogSource selectedSource = CatalogSource.GdStudio;
         private readonly TextBox query;
         private readonly ListBox recordings;
         private readonly ListBox tracks;
@@ -149,6 +152,16 @@ namespace Stillwave
             previousPage.Click += async (sender, args) => await SearchAsync(lastQuery, pageNumber - 1, usedBroadSearch);
             nextPage.Click += async (sender, args) => await SearchAsync(lastQuery, pageNumber + 1, usedBroadSearch);
             recordings.SelectionChanged += async (sender, args) => await LoadTracksAsync(recordings.SelectedItem as Recording);
+            // A song is playable the moment it is clicked: no detour through the tracks pane.
+            // Albums and artists still load their track list, because they have more than one.
+            recordings.MouseLeftButtonUp += async (sender, args) =>
+            {
+                var item = ItemsControl.ContainerFromElement(recordings, args.OriginalSource as DependencyObject) as ListBoxItem;
+                var recording = item == null ? null : item.DataContext as Recording;
+                if (recording == null || recording.MatchedTracks == null || recording.MatchedTracks.Count != 1)
+                    return;
+                await PlayRecordingAsync(recording);
+            };
             tracks.SelectionChanged += (sender, args) => UpdateTrackSelection();
             playSelected.Click += async (sender, args) => await PlaySelectionAsync(tracks.SelectedItem as Track);
             tracks.KeyDown += async (sender, args) =>
@@ -334,6 +347,9 @@ namespace Stillwave
                 }
 
                 var pending = new List<Task<SearchOutcome>>();
+                // Asked first so its results land while the slower sources are still working.
+                if (selectedSource == CatalogSource.GdStudio || selectedSource == CatalogSource.All)
+                    pending.Add(ObserveSearch(gdStudio.SearchAsync(input, page, request.Token), gdStudio.Name));
                 if (selectedSource == CatalogSource.All)
                     pending.Add(ObserveSearch(musicBrainz.SearchAsync(input, page, request.Token), musicBrainz.Name));
                 if (selectedSource == CatalogSource.All || selectedSource == CatalogSource.Funkwhale)
@@ -448,6 +464,9 @@ namespace Stillwave
             openRecording.IsEnabled = recording != null && recording.Details != null;
             trackStatus.ToolTip = null;
             Find<TextBlock>("TrackHeading").Text = recording == null ? "Tracks" : recording.Title;
+            // Songs are played from the list itself, so the pane is only shown for a result
+            // that genuinely holds a track list.
+            ShowTrackPanel(recording != null && recording.Kind != CatalogKind.Song);
             if (recording == null)
             {
                 trackStatus.Text = "Choose a result to see its tracks.";
@@ -555,6 +574,12 @@ namespace Stillwave
                         ReleaseMedia();
                         SetPlaybackStatus("No linked video for this track. Try Find on YouTube.");
                     }
+                    return;
+                }
+
+                if (track.Recording.Source == CatalogSource.GdStudio)
+                {
+                    await PlayGdStudioAsync(track, request);
                     return;
                 }
 
@@ -679,6 +704,83 @@ namespace Stillwave
             }
 
             SetPlaybackStatus("Playing · " + (track.VerifiedFormat ?? "FLAC"));
+        }
+
+        /// <summary>
+        /// Resolves a GD Studio row and plays it. When the service has no file at any bitrate,
+        /// 24bit is asked for the same song and its delivery URL is played against this row, so
+        /// the queue and the current selection stay exactly as the listener left them.
+        /// </summary>
+        private async Task PlayGdStudioAsync(Track track, CancellationTokenSource request)
+        {
+            SetPlaybackStatus("Looking for a " + gdStudio.UpstreamLabel + " stream…");
+            bool ready = false;
+            try
+            {
+                ready = await gdStudio.PrepareAsync(track, request.Token);
+            }
+            catch (Exception error)
+            {
+                if (request.IsCancellationRequested)
+                    return;
+                Bit24Catalog.Log("gd " + track.Id + " failed: " + error.GetType().Name + " " + error.Message);
+            }
+
+            if (!ready)
+            {
+                request.Token.ThrowIfCancellationRequested();
+                if (!await TryBit24BackupAsync(track, request))
+                {
+                    ReleaseMedia();
+                    SetPlaybackStatus("This song isn't available on " + gdStudio.UpstreamLabel + " right now.");
+                    return;
+                }
+            }
+
+            request.Token.ThrowIfCancellationRequested();
+            SetPlaybackStatus("Loading " + track.Format + "…");
+            if (!await PlayLosslessMatchAsync(track, request))
+            {
+                if (playbackRequest == request)
+                {
+                    ReleaseMedia();
+                    SetPlaybackStatus("That stream could not be opened. Try another source.");
+                }
+                return;
+            }
+            ShowLyrics(track);
+        }
+
+        /// <summary>
+        /// The 24bit fallback. Its URL is attached to the same track, so only the audio changes.
+        /// </summary>
+        private async Task<bool> TryBit24BackupAsync(Track track, CancellationTokenSource request)
+        {
+            try
+            {
+                SetPlaybackStatus("Not on " + gdStudio.UpstreamLabel + " — trying 24bit…");
+                Uri backup = await bit24.ResolveForQueryAsync(track.Title, track.Artist, request.Token);
+                if (backup == null)
+                    return false;
+                track.Stream = backup;
+                track.Codec = LosslessFormat.Flac;
+                track.Format = "FLAC";
+                track.VerifiedFormat = "FLAC (24bit)";
+                Bit24Catalog.Log("gd " + track.Id + " -> 24bit backup");
+                return true;
+            }
+            catch (QuotaException)
+            {
+                Bit24Catalog.Log("gd " + track.Id + " -> 24bit is closed for today");
+                return false;
+            }
+            catch (Exception error)
+            {
+                if (request.IsCancellationRequested)
+                    return false;
+                Bit24Catalog.Log("gd " + track.Id + " -> 24bit backup failed: " + error.Message);
+                return false;
+            }
         }
 
         private static string Clock(TimeSpan span)
@@ -1100,6 +1202,34 @@ namespace Stillwave
             Find<ItemsControl>("Lyrics").ItemsSource = lines;
             if (sideMode == "lyrics")
                 Find<TextBlock>("SideHeading").Text = lines.Count == 0 ? "No lyrics for this track" : "Lyrics";
+
+            // 24bit ships its lyric with the payload that mints the url; GD Studio keeps it
+            // behind a second call, so an empty drawer is filled in when the answer arrives.
+            if (lines.Count == 0 && track != null && track.Recording != null &&
+                track.Recording.Source == CatalogSource.GdStudio)
+                LoadGdLyrics(track);
+        }
+
+        private async void LoadGdLyrics(Track track)
+        {
+            try
+            {
+                string text = await gdStudio.LyricsAsync(track, CancellationToken.None);
+                if (closed || currentTrack != track || string.IsNullOrWhiteSpace(text))
+                    return;
+                var lines = Lrc.Parse(text);
+                if (lines.Count == 0)
+                    return;
+                lyrics = lines;
+                activeLyric = -1;
+                Find<ItemsControl>("Lyrics").ItemsSource = lines;
+                if (sideMode == "lyrics")
+                    Find<TextBlock>("SideHeading").Text = "Lyrics";
+            }
+            catch (Exception error)
+            {
+                Bit24Catalog.Log("gd lyrics " + track.Id + " failed: " + error.Message);
+            }
         }
 
         private void HighlightLyric(double seconds)
@@ -1180,6 +1310,7 @@ namespace Stillwave
                 case CatalogSource.InternetArchive: return archive;
                 case CatalogSource.MusicDL: return musicDl;
                 case CatalogSource.Bit24: return bit24;
+                case CatalogSource.GdStudio: return gdStudio;
                 case CatalogSource.MusicBrainz: return musicBrainz;
                 case CatalogSource.YouTube: return youtube;
                 default: throw new ArgumentOutOfRangeException("source");

@@ -47,7 +47,7 @@ foreach ($asset in @($appIcon, $appIconPng, $appLogo, $appGlyph)) {
 }
 $arguments = @('/nologo', '/target:winexe', '/optimize+', '/platform:x64', '/codepage:65001', "/out:$outputFile", "/win32icon:$appIcon", "/resource:$resource,Stillwave.Player.xaml", "/resource:$bridge,Stillwave.MusicDlBridge.py", "/resource:$bit24Bridge,Stillwave.Bit24Bridge.py", "/resource:$audioBridge,Stillwave.AudioBridge.py", "/resource:$videoPage,Stillwave.YouTubePlayer.html", "/resource:$appIconPng,Stillwave.Icon.png", "/resource:$appLogo,Stillwave.Logo.png", "/resource:$appGlyph,Stillwave.Glyph.png")
 $arguments += $references | ForEach-Object { "/reference:$_" }
-$arguments += @('CatalogClient.cs', 'LosslessAudio.cs', 'FlacTags.cs', 'AiffAudio.cs', 'AudioDecode.cs', 'Lrc.cs', 'ArchiveCatalog.cs', 'FunkwhaleCatalog.cs', 'MusicDlCatalog.cs', 'Bit24Catalog.cs', 'MusicBrainzCatalog.cs', 'YouTubeCatalog.cs', 'YouTubePlayer.cs', 'LibraryStore.cs', 'LibraryPlayer.cs', 'Stillwave.cs') |
+$arguments += @('CatalogClient.cs', 'LosslessAudio.cs', 'FlacTags.cs', 'AiffAudio.cs', 'AudioDecode.cs', 'Lrc.cs', 'ArchiveCatalog.cs', 'FunkwhaleCatalog.cs', 'MusicDlCatalog.cs', 'Bit24Catalog.cs', 'GdStudioCatalog.cs', 'MusicBrainzCatalog.cs', 'YouTubeCatalog.cs', 'YouTubePlayer.cs', 'LibraryStore.cs', 'LibraryPlayer.cs', 'Stillwave.cs') |
     ForEach-Object { Join-Path $PSScriptRoot $_ }
 
 $pathResource = $null
