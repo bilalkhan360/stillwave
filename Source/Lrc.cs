@@ -106,7 +106,14 @@ namespace Stillwave
                 return false;
 
             double rest;
-            if (!double.TryParse(stamp.Substring(colon + 1).Replace(',', '.'), NumberStyles.Float,
+            // NetEase writes some stamps as "00:12.34-1". The trailing -1 is a flag, not part of
+            // the time, and leaving it in made double.TryParse fail so every such line was
+            // dropped — which is why a song with lyrics showed "No lyrics for this track".
+            string tail = stamp.Substring(colon + 1);
+            int flag = tail.IndexOf('-');
+            if (flag > 0)
+                tail = tail.Substring(0, flag);
+            if (!double.TryParse(tail.Replace(',', '.'), NumberStyles.Float,
                 CultureInfo.InvariantCulture, out rest))
                 return false;
             if (minutes < 0 || rest < 0 || rest >= 60)

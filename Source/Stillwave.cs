@@ -20,7 +20,7 @@ using Windows.Media.Playback;
 [assembly: AssemblyTitle("Stillwave")]
 [assembly: AssemblyProduct("Stillwave Music Player")]
 [assembly: AssemblyDescription("Windows music player with MusicBrainz, YouTube, and public audio sources")]
-[assembly: AssemblyVersion("1.10.0.0")]
+[assembly: AssemblyVersion("1.10.1.0")]
 
 namespace Stillwave
 {
@@ -162,6 +162,15 @@ namespace Stillwave
                     return;
                 await PlayRecordingAsync(recording);
             };
+            // Right-click selects the row under the pointer, then offers the three actions the
+            // result list is missing.
+            recordings.PreviewMouseRightButtonDown += (sender, args) =>
+            {
+                var item = ItemsControl.ContainerFromElement(recordings, args.OriginalSource as DependencyObject) as ListBoxItem;
+                if (item != null)
+                    item.IsSelected = true;
+            };
+            recordings.ContextMenu = BuildResultMenu();
             tracks.SelectionChanged += (sender, args) => UpdateTrackSelection();
             playSelected.Click += async (sender, args) => await PlaySelectionAsync(tracks.SelectedItem as Track);
             tracks.KeyDown += async (sender, args) =>

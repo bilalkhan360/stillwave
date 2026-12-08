@@ -316,7 +316,7 @@ namespace Stillwave
                 Artist = artist,
                 Source = CatalogSource.GdStudio,
                 Kind = CatalogKind.Song,
-                Caption = Label(UpstreamLabelFor(source), Album(row)),
+                Caption = Label(UpstreamLabelFor(source), artist, Album(row)),
                 IsSingleTrack = true,
                 Details = new Uri("https://music.163.com/#/song?id=" + Uri.EscapeDataString(id))
             };
@@ -568,12 +568,19 @@ namespace Stillwave
         /// <summary>
         /// The service's own lyric, with a translated line folded onto the original, and lrclib
         /// as the fallback the web player uses. Returns null when neither has anything.
+        ///
+        /// Some songs have only a credit line ("作曲 : …") at the service. That is technically a
+        /// lyric payload but shows the listener nothing, so a thin answer is treated as no
+        /// answer and lrclib gets the last word.
         /// </summary>
         internal async Task<string> LyricsAsync(Track track, CancellationToken cancellation)
         {
             if (track == null)
                 return null;
             string source = string.IsNullOrEmpty(track.GdSource) ? Upstream : track.GdSource;
+            string best = null;
+            int bestLines = 0;
+
             if (!string.IsNullOrEmpty(track.GdLyricId))
             {
                 try
@@ -583,13 +590,25 @@ namespace Stillwave
                     var root = ParseAny(body) as IDictionary<string, object>;
                     string lyric = Text(Read(root, "lyric"));
                     if (lyric.Length > 0)
-                        return Merge(lyric, Text(Read(root, "tlyric")));
+                    {
+                        string merged = Merge(lyric, Text(Read(root, "tlyric")));
+                        bestLines = Lrc.Parse(merged).Count;
+                        if (bestLines > 0)
+                            best = merged;
+                    }
                 }
                 catch (HttpRequestException)
                 {
                 }
             }
-            return await LrclibAsync(track, cancellation).ConfigureAwait(false);
+
+            if (bestLines >= 4)
+                return best;
+
+            string auxiliary = await LrclibAsync(track, cancellation).ConfigureAwait(false);
+            if (auxiliary != null && Lrc.Parse(auxiliary).Count > bestLines)
+                return auxiliary;
+            return best;
         }
 
         private async Task<string> LrclibAsync(Track track, CancellationToken cancellation)

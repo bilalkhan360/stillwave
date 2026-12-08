@@ -551,7 +551,15 @@ namespace Stillwave
 
         private void SaveSelectedTrack()
         {
-            var track = tracks.SelectedItem as Track;
+            AddTrackToPlaylist(tracks.SelectedItem as Track);
+        }
+
+        /// <summary>
+        /// Adds one track to a playlist, asking which when there is a choice. Shared by the
+        /// Add to playlist button and the result row's context menu.
+        /// </summary>
+        private void AddTrackToPlaylist(Track track)
+        {
             if (track == null)
                 return;
             if (playlists.Count == 0)
@@ -561,7 +569,11 @@ namespace Stillwave
             }
 
             var dialog = Dialog("Add to playlist");
-            dialog.Body.Children.Add(new TextBlock { Text = track.Title, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
+            dialog.Body.Children.Add(new TextBlock
+            {
+                Text = track.Title, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
+                Foreground = (Brush)Window.FindResource("Text")
+            });
             // Local is deliberately absent: it mirrors the music folder, so adding to it would
             // either do nothing or write a duplicate of a file that is already on disk.
             var options = new ComboBox { ItemsSource = playlists, DisplayMemberPath = "Name", MinHeight = 28 };
@@ -578,9 +590,72 @@ namespace Stillwave
                     activePlaylist == null ? null : activePlaylist.Name);
                 if (activePlaylist == null)
                     trackStatus.Text = "Added to " + selected.Name + ".";
+                SetPlaybackStatus("Added to " + selected.Name);
             }
             else if (createNew)
                 CreatePlaylist(track);
+        }
+
+        /// <summary>Adds to Liked songs; a no-op when it is already there.</summary>
+        private void LikeTrack(Track track)
+        {
+            if (track == null)
+                return;
+            if (track.Liked)
+            {
+                SetPlaybackStatus("Already in Liked songs");
+                return;
+            }
+            ToggleLike(track);
+        }
+
+        private void QueueTrack(Track track)
+        {
+            if (track == null || !track.IsPlayable)
+                return;
+            queue.Add(track);
+            UpdateQueueButtons();
+            RefreshTrackState();
+            SetPlaybackStatus("Added “" + track.Title + "” to the queue");
+        }
+
+        /// <summary>
+        /// Right-click actions for a search result. The row is selected on right-click first, so
+        /// these handlers can simply read the current selection.
+        /// </summary>
+        private ContextMenu BuildResultMenu()
+        {
+            // The default menu is a light system popup, which looks pasted onto this dark shell.
+            var menu = new ContextMenu
+            {
+                Background = (Brush)Window.FindResource("Raised"),
+                Foreground = (Brush)Window.FindResource("Text"),
+                BorderBrush = (Brush)Window.FindResource("Hover")
+            };
+            menu.Items.Add(MenuAction("Add to playlist", () => AddTrackToPlaylist(SelectedResultTrack())));
+            menu.Items.Add(MenuAction("Add to Liked songs", () => LikeTrack(SelectedResultTrack())));
+            menu.Items.Add(MenuAction("Add to queue", () => QueueTrack(SelectedResultTrack())));
+            return menu;
+        }
+
+        private MenuItem MenuAction(string label, Action action)
+        {
+            var item = new MenuItem
+            {
+                Header = label,
+                Foreground = (Brush)Window.FindResource("Text"),
+                Padding = new Thickness(10, 5, 10, 5)
+            };
+            item.Click += (sender, args) => action();
+            return item;
+        }
+
+        private Track SelectedResultTrack()
+        {
+            var recording = recordings.SelectedItem as Recording;
+            if (recording == null || recording.MatchedTracks == null || recording.MatchedTracks.Count == 0)
+                return null;
+            return recording.MatchedTracks[0];
         }
 
         private void RemoveSelectedTrack()
@@ -803,7 +878,12 @@ namespace Stillwave
             {
                 Owner = Window, Title = title, WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Width = 410, SizeToContent = SizeToContent.Height,
-                Background = Window.Background, Foreground = Window.Foreground, FontSize = 14
+                // A dialog is a separate window, so it does not inherit the player's styles. Text
+                // left at the default is black on this dark surface and effectively unreadable, so
+                // the colours are stated here rather than inherited.
+                Background = (Brush)Window.FindResource("Surface"),
+                Foreground = (Brush)Window.FindResource("Text"),
+                FontSize = 14
             };
             return new DialogWindow(window);
         }
@@ -816,7 +896,16 @@ namespace Stillwave
             internal DialogWindow(Window window)
             {
                 Window = window;
-                Window.Content = Body;
+                // The settings dialog now holds four groups, which is taller than a 900px window.
+                // Scrolling keeps every group reachable instead of letting the buttons fall off
+                // the bottom of the screen.
+                Window.Content = new ScrollViewer
+                {
+                    Content = Body,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    MaxHeight = Math.Max(320, SystemParameters.WorkArea.Height - 180)
+                };
             }
 
             internal bool? Confirm(string label)

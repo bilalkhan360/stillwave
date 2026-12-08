@@ -25,6 +25,7 @@ The source picker lives in **Settings**, alongside the GD Studio service, the qu
 
 - **One-click playback** — a song plays straight from the results list; the second pane only
   opens for a result that really holds a track list
+- **Right-click a result** — add to a playlist, add to Liked songs, or add to the queue
 - **Charts** — Home shows one of NetEase's four charts, playable immediately
 - **Real quality** — a lossless stream's bit depth and sample rate are read from its own
   FLAC header, so the player says `FLAC · 24-bit · 88.2 kHz` and not what the label claimed
@@ -39,7 +40,7 @@ The source picker lives in **Settings**, alongside the GD Studio service, the qu
 
 ## Install
 
-Download `Stillwave-Setup-1.10.0.exe` from the [releases page](https://github.com/bilalkhan360/stillwave/releases)
+Download `Stillwave-Setup-1.10.1.exe` from the [releases page](https://github.com/bilalkhan360/stillwave/releases)
 and run it.
 
 The installer bundles a Python 3.12 runtime with MusicDL, PyAV and patchright, so nothing else
