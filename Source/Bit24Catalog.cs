@@ -568,8 +568,23 @@ namespace Stillwave
 
         internal int SavedCount()
         {
-            try { return Directory.Exists(MusicDirectory) ? new DirectoryInfo(MusicDirectory).EnumerateFiles("*.flac").Count() : 0; }
+            try { return Directory.Exists(MusicDirectory) ? SavedFiles().Count() : 0; }
             catch (IOException) { return 0; }
+        }
+
+        /// <summary>
+        /// Every file in the music folder worth listing. The folder is shared with the other
+        /// sources now: a GD Studio save is a FLAC when the service had one and an MP3 when its
+        /// lossless tiers were exhausted, so a *.flac scan alone would hide half the folder.
+        /// </summary>
+        private static IEnumerable<string> SavedFiles()
+        {
+            if (!Directory.Exists(MusicDirectory))
+                return Enumerable.Empty<string>();
+            return Directory.GetFiles(MusicDirectory)
+                .Where(file => file.EndsWith(".flac", StringComparison.OrdinalIgnoreCase) ||
+                    file.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(file => file, StringComparer.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -592,11 +607,11 @@ namespace Stillwave
                     foreach (var pair in savedNames)
                         ids[pair.Value] = pair.Key;
 
-                foreach (string path in Directory.GetFiles(MusicDirectory, "*.flac")
-                    .OrderBy(file => file, StringComparer.OrdinalIgnoreCase))
+                foreach (string path in SavedFiles())
                 {
                     string name = Path.GetFileName(path);
                     string stem = Path.GetFileNameWithoutExtension(path);
+                    bool lossless = path.EndsWith(".flac", StringComparison.OrdinalIgnoreCase);
                     string id;
                     if (!ids.TryGetValue(name, out id))
                         id = stem;
@@ -608,6 +623,17 @@ namespace Stillwave
                     string title = tags.Title ?? "";
                     string artist = tags.Artist ?? "";
                     Uri artwork = CoverFor(id, tags);
+
+                    // A GD Studio key is "service-id". Its own copy was written by another
+                    // source, so the key is split back apart and the row points at the service
+                    // that owns the id — otherwise playing it would resolve against the wrong one.
+                    string sourcePrefix = null;
+                    int dash = id.IndexOf('-');
+                    if (dash > 0 && Array.IndexOf(GdStudioCatalog.UpstreamIds, id.Substring(0, dash)) >= 0)
+                    {
+                        sourcePrefix = id.Substring(0, dash);
+                        id = id.Substring(dash + 1);
+                    }
 
                     // A file named by its id has no title anywhere in it, so the cached answer
                     // from 24bit is the only source. A readable name is the fallback for a file
@@ -623,12 +649,12 @@ namespace Stillwave
                     }
                     if (string.IsNullOrWhiteSpace(title))
                     {
-                        int dash = stem.IndexOf(" - ", StringComparison.Ordinal);
-                        if (dash > 0)
+                        int split = stem.IndexOf(" - ", StringComparison.Ordinal);
+                        if (split > 0)
                         {
-                            title = stem.Substring(dash + 3).Trim();
+                            title = stem.Substring(split + 3).Trim();
                             if (string.IsNullOrWhiteSpace(artist))
-                                artist = stem.Substring(0, dash).Trim();
+                                artist = stem.Substring(0, split).Trim();
                         }
                         else
                             title = stem;
@@ -638,11 +664,17 @@ namespace Stillwave
                     {
                         Recording = new Recording
                         {
-                            Source = CatalogSource.Bit24, Id = id, Title = title, Artist = artist,
-                            Artwork = artwork
+                            Source = sourcePrefix == null ? CatalogSource.Bit24 : CatalogSource.GdStudio,
+                            Id = id, Title = title, Artist = artist, Artwork = artwork,
+                            Kind = CatalogKind.Song, IsSingleTrack = true
                         },
-                        Id = id, Title = title, Artist = artist, Format = "FLAC", Codec = LosslessFormat.Flac,
+                        Id = id, Title = title, Artist = artist,
+                        GdSource = sourcePrefix,
+                        Format = lossless ? "FLAC" : "MP3",
+                        Codec = lossless ? LosslessFormat.Flac : (LosslessFormat?)null,
                         Length = tags.Length > TimeSpan.Zero ? Track.FormatTime(tags.Length) : "",
+                        // The path is what plays, so the row works even though a starred key is
+                        // not the catalog id the resolver would want.
                         LocalPath = path, Downloaded = true
                     });
                 }
@@ -833,7 +865,7 @@ namespace Stillwave
             if (target != null)
                 return target;
 
-            string final = await WriteAsync(track, stream, BufferDirectory, track.Id + ".flac", cancellation).ConfigureAwait(false);
+            string final = await WriteAsync(track, track.Id, stream, BufferDirectory, track.Id + ".flac", LosslessFormat.Flac, cancellation).ConfigureAwait(false);
             TrimBuffer();
             return final;
         }
@@ -871,22 +903,47 @@ namespace Stillwave
 
             Uri stream = Fresh(track.Id) ?? await MintAsync(track, cancellation).ConfigureAwait(false);
             Directory.CreateDirectory(MusicDirectory);
-            string target = await WriteAsync(track, stream, MusicDirectory, NameFor(track), cancellation).ConfigureAwait(false);
+            string target = await WriteAsync(track, track.Id, stream, MusicDirectory, NameFor(track), LosslessFormat.Flac, cancellation).ConfigureAwait(false);
             RememberName(track.Id, Path.GetFileName(target));
             Log("downloaded " + track.Id + " as " + Path.GetFileName(target));
             return target;
         }
 
         /// <summary>
-        /// Streams one copy of the track to disk. The header is checked before anything is kept:
-        /// 24bit carries plenty of mp3 uploads beside its masters, and an mp3 sitting in a folder
-        /// called music would be worse than no file at all.
+        /// A permanent save from a source that resolves its own delivery URL. GD Studio is the
+        /// caller: its link has already been resolved by the time this runs, so only the write is
+        /// shared with 24bit. The extension follows the verified format, so a stream that turned
+        /// out to be MP3 is written as .mp3 instead of being refused for not being FLAC — the
+        /// header is still checked when the stream does claim to be lossless. Files land in the
+        /// same music folder and the Local entry lists them.
         /// </summary>
-        private static async Task<string> WriteAsync(Track track, Uri stream, string folder, string name,
-            CancellationToken cancellation)
+        internal async Task<string> SaveTrackAsync(Track track, Uri stream, CancellationToken cancellation)
+        {
+            string key = track.DownloadKey;
+            string already = Permanent(key);
+            if (already != null)
+                return already;
+
+            bool flac = track.Codec == LosslessFormat.Flac;
+            string name = NameFor(track, flac ? ".flac" : ".mp3");
+            string target = await WriteAsync(track, key, stream, MusicDirectory, name, track.Codec, cancellation).ConfigureAwait(false);
+            RememberName(key, Path.GetFileName(target));
+            Log("saved " + key + " as " + Path.GetFileName(target));
+            return target;
+        }
+
+        /// <summary>
+        /// Streams one copy of the track to disk. When the track carries a lossless format the
+        /// header is checked before anything is kept: 24bit carries plenty of mp3 uploads beside
+        /// its masters, and an mp3 sitting in a folder called music would be worse than no file.
+        /// A GD Studio save arrives with no format set, which means the service already said what
+        /// it was serving and the bytes are kept as they come.
+        /// </summary>
+        private static async Task<string> WriteAsync(Track track, string key, Uri stream, string folder, string name,
+            LosslessFormat? format, CancellationToken cancellation)
         {
             Directory.CreateDirectory(folder);
-            string part = Path.Combine(folder, track.Id + ".part");
+            string part = Path.Combine(folder, key + ".part");
             try
             {
                 using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
@@ -900,10 +957,13 @@ namespace Stillwave
                         using (timeout.Token.Register(input.Dispose))
                         using (var output = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.Delete, 65536, FileOptions.Asynchronous))
                         {
-                            var head = new byte[4];
-                            if (!await ReadHeadAsync(input, head, timeout.Token).ConfigureAwait(false) || !LosslessAudio.HasHeader(LosslessFormat.Flac, head))
-                                throw LosslessAudio.InvalidAudio(LosslessFormat.Flac);
-                            await output.WriteAsync(head, 0, 4, timeout.Token).ConfigureAwait(false);
+                            if (format.HasValue)
+                            {
+                                var head = new byte[4];
+                                if (!await ReadHeadAsync(input, head, timeout.Token).ConfigureAwait(false) || !LosslessAudio.HasHeader(format.Value, head))
+                                    throw LosslessAudio.InvalidAudio(format.Value);
+                                await output.WriteAsync(head, 0, 4, timeout.Token).ConfigureAwait(false);
+                            }
                             await input.CopyToAsync(output, 131072, timeout.Token).ConfigureAwait(false);
                             if (output.Length < 4096)
                                 throw new IOException("The saved copy ended early.");
@@ -972,9 +1032,15 @@ namespace Stillwave
             }
 
             // Tracks saved before the folder move keep their id, and a file copied in by hand
-            // is still found.
-            string plain = Path.Combine(MusicDirectory, id + ".flac");
-            return File.Exists(plain) ? plain : null;
+            // is still found. Both extensions are tried: a GD Studio save can be an MP3 when the
+            // service had no lossless copy.
+            foreach (string extension in new[] { ".flac", ".mp3" })
+            {
+                string plain = Path.Combine(MusicDirectory, id + extension);
+                if (File.Exists(plain))
+                    return plain;
+            }
+            return null;
         }
 
         /// <summary>The throwaway copy taken while the track played.</summary>
@@ -1261,7 +1327,7 @@ namespace Stillwave
         /// overwrite: two different tracks can legitimately share an artist and title, and the
         /// earlier download is already paid for.
         /// </summary>
-        private static string NameFor(Track track)
+        private static string NameFor(Track track, string extension = ".flac")
         {
             string artist = Clean(track.Artist);
             string title = Clean(track.Title);
@@ -1271,9 +1337,9 @@ namespace Stillwave
             if (stem.Length > 120)
                 stem = stem.Substring(0, 120).Trim();
 
-            string name = stem + ".flac";
+            string name = stem + extension;
             for (int round = 2; File.Exists(Path.Combine(MusicDirectory, name)); round++)
-                name = stem + " (" + round + ").flac";
+                name = stem + " (" + round + ")" + extension;
             return name;
         }
 
@@ -1375,9 +1441,7 @@ namespace Stillwave
         {
             try
             {
-                return Directory.Exists(MusicDirectory)
-                    ? new DirectoryInfo(MusicDirectory).EnumerateFiles("*.flac").Sum(file => file.Length)
-                    : 0;
+                return Directory.Exists(MusicDirectory) ? SavedFiles().Sum(file => new FileInfo(file).Length) : 0;
             }
             catch (IOException) { return 0; }
         }

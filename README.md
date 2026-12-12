@@ -31,7 +31,9 @@ The source picker lives in **Settings**, alongside the GD Studio service, the qu
   FLAC header, so the player says `FLAC · 24-bit · 88.2 kHz` and not what the label claimed
 - **Lossless playback** — FLAC, AIFF, and ALAC, decoded locally through PyAV
 - **Automatic caching** — played tracks are cached temporarily; the **Download** button saves
-  a copy permanently to a `music` folder beside the executable
+  a copy permanently to a `music` folder beside the executable. **24bit** and **GD Studio** rows
+  carry the button; the other sources stream and cache but are not written to disk. A GD Studio
+  save is FLAC when the service has one and MP3 when its lossless tiers are exhausted.
 - **Local playlist** — every permanent download appears as a virtual `Local` playlist
 - **Synchronised lyrics** — LRC parsing with translations folded onto the original line, a
   scrolling click-to-seek view, and lrclib as the fallback

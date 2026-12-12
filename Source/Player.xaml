@@ -467,9 +467,24 @@
                                                 </Path.Style>
                                             </Path>
                                         </Button>
-                                        <Button Style="{StaticResource Icon}" Width="28" Height="28"
-                                                Tag="{Binding}" AutomationProperties.Name="Download this track"
-                                                ToolTip="Download permanently to the music folder">
+                                        <Button Width="28" Height="28"
+                                                Tag="{Binding}" AutomationProperties.Name="Download this track">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource Icon}">
+                                                    <Setter Property="ToolTip" Value="Download permanently to the music folder" />
+                                                    <Style.Triggers>
+                                                        <!-- A row with no save path and no saved copy has nothing to
+                                                             offer here, so the button is not drawn at all. -->
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding CanDownload}" Value="False" />
+                                                                <Condition Binding="{Binding Downloaded}" Value="False" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </MultiDataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
                                             <Path Width="15" Height="15" Stretch="Uniform" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                                   Data="M 8,2 V 10 M 4.5,7 L 8,10.5 L 11.5,7 M 3,13.5 H 13">
                                                 <Path.Style>
@@ -638,7 +653,18 @@
                               StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                               Data="M 2,4 H 14 M 2,8 H 14 M 2,12 H 9" />
                     </Button>
-                    <Button x:Name="Download" Style="{StaticResource Icon}" ToolTip="Download permanently" AutomationProperties.Name="Download this track">
+                    <Button x:Name="Download" AutomationProperties.Name="Download this track">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource Icon}">
+                                <Setter Property="IsEnabled" Value="{Binding CanDownload}" />
+                                <Setter Property="ToolTip" Value="Download permanently to the music folder" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CanDownload}" Value="False">
+                                        <Setter Property="ToolTip" Value="This source streams only, so there is nothing to save" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
                         <Path Width="16" Height="16" Stretch="Uniform"
                               StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round">
                             <Path.Style>

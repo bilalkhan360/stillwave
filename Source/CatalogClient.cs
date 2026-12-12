@@ -408,6 +408,33 @@ namespace Stillwave
             }
         }
 
+        /// <summary>
+        /// The key a saved file is indexed under. A GD Studio id is only unique inside its own
+        /// service — NetEase's 123 and Tidal's 123 are different songs — so the service name is
+        /// part of the key. 24bit ids are already global, so they stay bare.
+        /// </summary>
+        internal string DownloadKey
+        {
+            get { return string.IsNullOrEmpty(GdSource) ? Id : GdSource + "-" + Id; }
+        }
+
+        /// <summary>
+        /// Whether this row has a permanent-save path at all. 24bit and GD Studio do: 24bit
+        /// promotes its playback cache and validates a FLAC header, and GD Studio hands over the
+        /// link its own resolver already minted. Nothing else in the app can honour a request to
+        /// write a file — Internet Archive, Funkwhale, MusicDL and the rest are streamed only. The
+        /// button is bound to this so it is never offered where it would only answer "not for
+        /// this source".
+        /// </summary>
+        public bool CanDownload
+        {
+            get
+            {
+                return this.Recording != null &&
+                    (this.Recording.Source == CatalogSource.Bit24 || this.Recording.Source == CatalogSource.GdStudio);
+            }
+        }
+
         /// <summary>True while a permanent download is in flight, so the button can show it.</summary>
         private bool downloading;
         public bool Downloading

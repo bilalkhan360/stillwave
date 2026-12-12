@@ -198,10 +198,14 @@ namespace Stillwave
                 if (track == null)
                     return;
                 args.Handled = true;
-                if (System.Windows.Automation.AutomationProperties.GetName(button) == "Like this track")
-                    ToggleLike(track);
-                else
-                    StartDownload(track);
+                // Dispatched on the button's own name rather than "anything that is not the
+                // heart". A third row button used to be treated as a download without being
+                // asked, which is a silent bug that only shows up once someone adds one.
+                switch (System.Windows.Automation.AutomationProperties.GetName(button))
+                {
+                    case "Like this track": ToggleLike(track); break;
+                    case "Download this track": StartDownload(track); break;
+                }
             }));
             openRecording.Click += (sender, args) => OpenSourcePage(tracks.SelectedItem as Track, recordings.SelectedItem as Recording);
             transport.Click += (sender, args) => TogglePlayback();
@@ -588,6 +592,20 @@ namespace Stillwave
 
                 if (track.Recording.Source == CatalogSource.GdStudio)
                 {
+                    // A row that has been saved plays off disk: its resolved link may already
+                    // have expired, and the file is the whole point of having saved it. The
+                    // format is read back off the extension so the bar does not claim FLAC for
+                    // an MP3 save.
+                    string saved = bit24.Permanent(track.DownloadKey);
+                    if (track.LocalPath == null && saved != null)
+                    {
+                        track.LocalPath = saved;
+                        bool flac = saved.EndsWith(".flac", StringComparison.OrdinalIgnoreCase);
+                        track.Format = flac ? "FLAC" : "MP3";
+                        track.Codec = flac ? LosslessFormat.Flac : (LosslessFormat?)null;
+                        await PlayLocalAsync(track, request);
+                        return;
+                    }
                     await PlayGdStudioAsync(track, request);
                     return;
                 }
@@ -844,8 +862,9 @@ namespace Stillwave
         }
 
         /// <summary>
-        /// The permanent copy, taken only when the listener asks for it. A cached copy is promoted
-        /// by a rename, so a track that has already been played downloads instantly.
+        /// The permanent copy, taken only when the listener asks for it. A 24bit track that has
+        /// already been played is promoted from the cache by a rename, so it downloads instantly;
+        /// a GD Studio row has no cache of its own, so it is resolved and written here.
         /// </summary>
         private void StartDownload(Track track)
         {
@@ -857,12 +876,17 @@ namespace Stillwave
                 SetPlaybackStatus("Already in your music folder.");
                 return;
             }
-            if (track.Recording.Source != CatalogSource.Bit24)
+            if (track.Recording.Source == CatalogSource.GdStudio)
             {
-                SetPlaybackStatus("Only 24bit tracks can be downloaded.");
+                StartGdDownload(track);
                 return;
             }
-            if (bit24.IsSaved(track.Id))
+            if (track.Recording.Source != CatalogSource.Bit24)
+            {
+                SetPlaybackStatus("This source streams only, so there is nothing to save.");
+                return;
+            }
+            if (bit24.IsSaved(track.DownloadKey))
             {
                 track.Downloaded = true;
                 SetPlaybackStatus("Already in your music folder.");
@@ -908,6 +932,81 @@ namespace Stillwave
                         track.Downloading = false;
                         SetPlaybackStatus("This upload is not lossless, so there is nothing to download.");
                     }));
+                }
+                catch (Exception error)
+                {
+                    if (error is OperationCanceledException)
+                        return;
+                    Bit24Catalog.Log("download " + track.Id + " failed: " + error.GetType().Name + " " + error.Message);
+                    Window.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        track.Downloading = false;
+                        SetPlaybackStatus("Download failed.", error.Message);
+                    }));
+                }
+            });
+        }
+
+        /// <summary>
+        /// Saves a GD Studio row. The service's links are signed and expire, so one is resolved
+        /// here unless the row is the one currently playing — a playing row already holds a live
+        /// stream, and anything else may have been sitting on screen for an hour. The quality that
+        /// was asked for is honoured, which means a lossless request the service answered with MP3
+        /// is saved as MP3: a real file, labelled for what it is.
+        /// </summary>
+        private void StartGdDownload(Track track)
+        {
+            Uri stream = currentTrack == track ? track.Stream : null;
+            string quality = track.Format;
+
+            track.Downloading = true;
+            if (currentTrack == track)
+                SetPlaybackStatus("Downloading to your music folder…");
+
+            var download = new CancellationTokenSource();
+            downloadRequest = download;
+#pragma warning disable 4014
+            Task.Run(async () =>
+            {
+                try
+                {
+                    using (download)
+                    {
+                        if (stream == null)
+                        {
+                            // Clear it first: PrepareAsync treats a non-null Stream as already
+                            // resolved, and a link left over from an earlier play is stale.
+                            track.Stream = null;
+                            bool ready = await gdStudio.PrepareAsync(track, download.Token);
+                            if (!ready || track.Stream == null)
+                                throw new InvalidOperationException(
+                                    "This song isn't available on " + gdStudio.UpstreamLabel + " right now.");
+                            stream = track.Stream;
+                            quality = track.Format;
+                        }
+
+                        string path = await bit24.SaveTrackAsync(track, stream, download.Token);
+                        Bit24Catalog.Log("download " + track.Id + " -> " + path);
+                        if (download.IsCancellationRequested || closed)
+                            return;
+                        Window.Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (closed)
+                                return;
+                            track.Downloading = false;
+                            track.Downloaded = true;
+                            RefreshRail();
+                            string saved = "Saved to your music folder · " + Path.GetFileName(path);
+                            if (currentTrack == track)
+                                SetPlaybackStatus(saved);
+                            else
+                                trackStatus.Text = "Downloaded “" + track.Title + "” to your music folder.";
+                            // A lossy save is still worth saying out loud: the listener asked for
+                            // lossless and the service had none, so the row must not imply FLAC.
+                            if (!string.IsNullOrEmpty(quality) && quality.StartsWith("MP3", StringComparison.Ordinal))
+                                SetPlaybackStatus(saved + " · the service had no lossless copy of this one.");
+                        }));
+                    }
                 }
                 catch (Exception error)
                 {

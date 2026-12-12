@@ -108,6 +108,14 @@ namespace Stillwave{
         public string Length { get; set; }
         public string VideoId { get; set; }
         public bool IsSingleTrack { get; set; }
+        /// <summary>
+        /// The GD Studio service a row came from, plus its artwork and lyric ids. Without these
+        /// a saved GD Studio row cannot be rebuilt, and the resolver would be guessed at — the
+        /// song would either come back from the wrong service or not at all.
+        /// </summary>
+        public string GdSource { get; set; }
+        public string GdPicId { get; set; }
+        public string GdLyricId { get; set; }
 
         internal static SavedTrack FromTrack(Track track)
         {
@@ -116,8 +124,29 @@ namespace Stillwave{
                 Source = track.Recording.Source.ToString(), RecordingId = track.Recording.Id,
                 RecordingTitle = track.Recording.Title, TrackId = track.Id, FileName = track.FileName, Title = track.Title,
                 Artist = track.Artist ?? track.Recording.Artist, Length = track.Length, VideoId = track.VideoId,
-                IsSingleTrack = track.Recording.IsSingleTrack
+                IsSingleTrack = track.Recording.IsSingleTrack,
+                GdSource = track.GdSource, GdPicId = track.GdPicId, GdLyricId = track.GdLyricId
             };
+        }
+
+        /// <summary>
+        /// Where the Source button should land for a saved row. Only the services with a public
+        /// song page can be linked; the rest fall back to the GD Studio site rather than to a
+        /// NetEase page that would name a different song with the same id.
+        /// </summary>
+        private static Uri GdDetails(string service, string id)
+        {
+            if (id == null)
+                return null;
+            string escaped = Uri.EscapeDataString(id);
+            switch (service)
+            {
+                case "netease": return new Uri("https://music.163.com/#/song?id=" + escaped);
+                case "tidal": return new Uri("https://tidal.com/browse/track/" + escaped);
+                case "spotify": return new Uri("https://open.spotify.com/track/" + escaped);
+                case "qobuz": return new Uri("https://www.qobuz.com/track/" + escaped);
+                default: return new Uri("https://music.gdstudio.xyz/");
+            }
         }
 
         internal Track ToTrack()
@@ -141,6 +170,24 @@ namespace Stillwave{
                     Id = RecordingId, Title = Title, Artist = Artist, Length = Length, Format = "FLAC",
                     Codec = LosslessFormat.Flac, Details = RecordingId == null ? null : new Uri("https://www.24bit.net/music/a/" + RecordingId)
                 };
+            if (source == CatalogSource.GdStudio)
+            {
+                string service = string.IsNullOrEmpty(GdSource) ? "netease" : GdSource;
+                return new Track
+                {
+                    Recording = new Recording
+                    {
+                        Source = source, Id = RecordingId ?? TrackId, Title = RecordingTitle ?? Title,
+                        Artist = Artist, Kind = CatalogKind.Song, IsSingleTrack = true,
+                        Caption = Artist, Details = GdDetails(service, RecordingId)
+                    },
+                    Id = TrackId, Title = Title, Artist = Artist, Length = Length,
+                    GdSource = service,
+                    GdPicId = string.IsNullOrEmpty(GdPicId) ? TrackId : GdPicId,
+                    GdLyricId = string.IsNullOrEmpty(GdLyricId) ? TrackId : GdLyricId,
+                    Format = ""
+                };
+            }
             if (source != CatalogSource.InternetArchive && source != CatalogSource.Funkwhale && source != CatalogSource.MusicDL)
                 return null;
             return new Track

@@ -201,16 +201,25 @@ namespace Stillwave
             {
                 track.Liked = liked != null && liked.Tracks.Any(saved => saved != null && saved.TrackId == track.Id &&
                     saved.RecordingId == track.Recording.Id && saved.Source == track.Recording.Source.ToString());
-                track.Downloaded = track.LocalPath != null ||
-                    (track.Recording.Source == CatalogSource.Bit24 && bit24.IsSaved(track.Id));
+                track.Downloaded = IsOnDisk(track);
             }
             if (currentTrack != null)
             {
                 currentTrack.Liked = liked != null && liked.Tracks.Any(saved => saved != null && saved.TrackId == currentTrack.Id &&
                     saved.RecordingId == currentTrack.Recording.Id && saved.Source == currentTrack.Recording.Source.ToString());
-                currentTrack.Downloaded = currentTrack.LocalPath != null ||
-                    (currentTrack.Recording.Source == CatalogSource.Bit24 && bit24.IsSaved(currentTrack.Id));
+                currentTrack.Downloaded = IsOnDisk(currentTrack);
             }
+        }
+
+        /// <summary>
+        /// Whether a row already has a file. The name index is keyed by id and both sources write
+        /// through it, so one lookup covers 24bit and GD Studio alike; the path check catches the
+        /// Local rows, which are the file rather than a catalog id.
+        /// </summary>
+        private bool IsOnDisk(Track track)
+        {
+            return track.LocalPath != null ||
+                (track.CanDownload && bit24.IsSaved(track.DownloadKey));
         }
 
         /// <summary>
@@ -268,6 +277,11 @@ namespace Stillwave
             Grid.SetColumn(results, 0);
             Grid.SetColumnSpan(results, 1);
             var detail = Find<FrameworkElement>("TrackPanel");
+            // A playlist is the tracks pane spanning the whole page. It has to be made visible
+            // here as well as moved: every route into a playlist passes through a search or a
+            // song row, and both collapse the pane with ShowTrackPanel(false) — moving a
+            // collapsed pane leaves the page blank, which is what a playlist looked like.
+            detail.Visibility = playlist ? Visibility.Visible : Visibility.Collapsed;
             Grid.SetColumn(detail, playlist ? 0 : 2);
             Grid.SetColumnSpan(detail, playlist ? 3 : 1);
             // Local rows are files, not entries in a saved list, so there is nothing to remove
