@@ -42,7 +42,7 @@ The source picker lives in **Settings**, alongside the GD Studio service, the qu
 
 ## Install
 
-Download `Stillwave-Setup-1.10.1.exe` from the [releases page](https://github.com/bilalkhan360/stillwave/releases)
+Download `Stillwave-Setup-1.11.0.exe` from the [releases page](https://github.com/bilalkhan360/stillwave/releases)
 and run it.
 
 The installer bundles a Python 3.12 runtime with MusicDL, PyAV and patchright, so nothing else

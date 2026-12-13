@@ -20,7 +20,7 @@ using Windows.Media.Playback;
 [assembly: AssemblyTitle("Stillwave")]
 [assembly: AssemblyProduct("Stillwave Music Player")]
 [assembly: AssemblyDescription("Windows music player with MusicBrainz, YouTube, and public audio sources")]
-[assembly: AssemblyVersion("1.10.1.0")]
+[assembly: AssemblyVersion("1.11.0.0")]
 
 namespace Stillwave
 {
